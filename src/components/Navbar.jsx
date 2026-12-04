@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, Database, Upload } from 'lucide-react';
+import { Plus, Database, Upload, Settings } from 'lucide-react';
 
 export default function Navbar({ currentView, setCurrentView, pnrCount, onImportClick }) {
   return (
@@ -33,6 +33,14 @@ export default function Navbar({ currentView, setCurrentView, pnrCount, onImport
         >
           <Upload size={18} />
           <span>Import</span>
+        </button>
+        <button 
+          onClick={() => setCurrentView('settings')} 
+          className={`nav-tab ${currentView === 'settings' ? 'active' : ''}`}
+          title="RapidAPI Settings Configuration"
+        >
+          <Settings size={18} />
+          <span>API Settings</span>
         </button>
       </nav>
     </div>

@@ -16,6 +16,7 @@ import Navbar from './components/Navbar';
 import AddPnrView from './components/AddPnrView';
 import PnrListView from './components/PnrListView';
 import ImportModal from './components/ImportModal';
+import SettingsView from './components/SettingsView';
 
 export default function App() {
   // Application State
@@ -206,7 +207,11 @@ export default function App() {
       setCurrentView('list');
     } catch (err) {
       console.error(err);
-      addToast(`Failed to query API: ${err.message || 'API Limit reached / Connection Error'}`, 'error');
+      const isRateLimit = err.response?.status === 429 || err.message?.includes('429');
+      const errorMsg = isRateLimit 
+        ? 'RapidAPI rate limit reached (429). Please configure your own key in API Settings.' 
+        : `Failed to query API: ${err.message || 'API Limit reached / Connection Error'}`;
+      addToast(errorMsg, 'error');
     } finally {
       setLoading(false);
     }
@@ -317,7 +322,11 @@ export default function App() {
       addToast(`PNR ${pnrNo} updated! Status: ${refreshedData.last_status}`, 'success');
     } catch (err) {
       console.error(err);
-      addToast(`Refresh failed: ${err.message}`, 'error');
+      const isRateLimit = err.response?.status === 429 || err.message?.includes('429');
+      const errorMsg = isRateLimit
+        ? 'RapidAPI rate limit reached (429). Please configure your own key in API Settings.'
+        : `Refresh failed: ${err.message}`;
+      addToast(errorMsg, 'error');
     } finally {
       setRefreshingPnr(null);
     }
@@ -415,6 +424,8 @@ export default function App() {
               handleAddPnr={handleAddPnr}
               loading={loading}
             />
+          ) : currentView === 'settings' ? (
+            <SettingsView addToast={addToast} />
           ) : (
             <PnrListView 
               pnrList={pnrList}
