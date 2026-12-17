@@ -4,6 +4,136 @@ import axios from 'axios';
 const defaultApiKey = import.meta.env.VITE_RAPIDAPI_KEY || '59b23fac1bmsh2e843ade6011a85p1dae8cjsnb04da9169382';
 const defaultApiHost = import.meta.env.VITE_RAPIDAPI_HOST || 'irctc-indian-railway-pnr-status.p.rapidapi.com';
 
+const API_STATS_STORAGE_KEY = 'rapidapi_usage_stats';
+const PLAN_LIMIT_STORAGE_KEY = 'rapidapi_plan_limit';
+
+const readStoredStats = () => {
+  try {
+    const raw = localStorage.getItem(API_STATS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return {
+      totalHits: Number(parsed.totalHits) || 0,
+      successHits: Number(parsed.successHits) || 0,
+      failedHits: Number(parsed.failedHits) || 0,
+      rateLimitHits: Number(parsed.rateLimitHits) || 0,
+      quotaLimit: parsed.quotaLimit ?? null,
+      quotaRemaining: parsed.quotaRemaining ?? null,
+      lastHitAt: parsed.lastHitAt || null
+    };
+  } catch {
+    return {
+      totalHits: 0,
+      successHits: 0,
+      failedHits: 0,
+      rateLimitHits: 0,
+      quotaLimit: null,
+      quotaRemaining: null,
+      lastHitAt: null
+    };
+  }
+};
+
+const readPlanLimit = () => {
+  try {
+    const raw = localStorage.getItem(PLAN_LIMIT_STORAGE_KEY);
+    if (!raw) return null;
+    const num = parseInt(raw, 10);
+    return Number.isFinite(num) && num > 0 ? num : null;
+  } catch {
+    return null;
+  }
+};
+
+let inFlightRequests = 0;
+let batchPendingRequests = 0;
+const statsListeners = new Set();
+
+export const getApiUsageStats = () => {
+  const stored = readStoredStats();
+  const manualPlanLimit = readPlanLimit();
+  const effectiveLimit = stored.quotaLimit ?? manualPlanLimit;
+  const effectiveRemaining =
+    stored.quotaRemaining !== null
+      ? stored.quotaRemaining
+      : effectiveLimit !== null
+        ? Math.max(0, effectiveLimit - stored.totalHits)
+        : null;
+
+  return {
+    ...stored,
+    manualPlanLimit,
+    effectiveLimit,
+    effectiveRemaining,
+    pendingRequests: inFlightRequests + batchPendingRequests
+  };
+};
+
+const notifyApiStatsListeners = () => {
+  const snapshot = getApiUsageStats();
+  statsListeners.forEach((listener) => listener(snapshot));
+};
+
+const writeStoredStats = (updater) => {
+  const current = readStoredStats();
+  const next = typeof updater === 'function' ? updater(current) : updater;
+  try {
+    localStorage.setItem(API_STATS_STORAGE_KEY, JSON.stringify(next));
+  } catch (e) {
+    console.warn('Could not persist API usage stats:', e);
+  }
+  notifyApiStatsListeners();
+};
+
+const parseRateLimitHeaders = (headers) => {
+  if (!headers) return {};
+  const rawLimit = headers['x-ratelimit-requests-limit'] ?? headers['x-ratelimit-limit'];
+  const rawRemaining = headers['x-ratelimit-requests-remaining'] ?? headers['x-ratelimit-remaining'];
+  const parsedLimit = rawLimit !== undefined ? parseInt(rawLimit, 10) : NaN;
+  const parsedRemaining = rawRemaining !== undefined ? parseInt(rawRemaining, 10) : NaN;
+  return {
+    ...(Number.isFinite(parsedLimit) && parsedLimit > 0 ? { quotaLimit: parsedLimit } : {}),
+    ...(Number.isFinite(parsedRemaining) && parsedRemaining >= 0 ? { quotaRemaining: parsedRemaining } : {})
+  };
+};
+
+export const subscribeApiStats = (listener) => {
+  statsListeners.add(listener);
+  listener(getApiUsageStats());
+  return () => statsListeners.delete(listener);
+};
+
+export const setBatchPendingRequests = (count) => {
+  batchPendingRequests = Math.max(0, count);
+  notifyApiStatsListeners();
+};
+
+export const decrementBatchPendingRequests = () => {
+  batchPendingRequests = Math.max(0, batchPendingRequests - 1);
+  notifyApiStatsListeners();
+};
+
+export const setApiPlanLimit = (limit) => {
+  const num = parseInt(limit, 10);
+  if (Number.isFinite(num) && num > 0) {
+    localStorage.setItem(PLAN_LIMIT_STORAGE_KEY, String(num));
+  } else {
+    localStorage.removeItem(PLAN_LIMIT_STORAGE_KEY);
+  }
+  notifyApiStatsListeners();
+};
+
+export const resetApiUsageStats = () => {
+  writeStoredStats({
+    totalHits: 0,
+    successHits: 0,
+    failedHits: 0,
+    rateLimitHits: 0,
+    quotaLimit: null,
+    quotaRemaining: null,
+    lastHitAt: null
+  });
+};
+
 // Format status with waitlist queue number (e.g. RLWL (15))
 const formatStatusWithNo = (status, no) => {
   if (!status) return 'Unknown';
@@ -132,7 +262,7 @@ export const generateMockPNR = (pnrNumber) => {
 };
 
 // Fetch PNR status
-export const fetchPNRStatus = async (pnrNumber, useMock = false) => {
+export const fetchPNRStatus = async (pnrNumber, useMock = false, { isBatch = false } = {}) => {
   if (useMock) {
     // Delay slightly to simulate network speed
     await new Promise((resolve) => setTimeout(resolve, 800));
@@ -153,13 +283,41 @@ export const fetchPNRStatus = async (pnrNumber, useMock = false) => {
     }
   };
 
+  if (!isBatch) {
+    inFlightRequests += 1;
+  }
+  writeStoredStats((prev) => ({
+    ...prev,
+    totalHits: prev.totalHits + 1,
+    lastHitAt: new Date().toISOString()
+  }));
+
   try {
     const response = await axios.request(options);
+    const headerQuota = parseRateLimitHeaders(response.headers);
+    writeStoredStats((prev) => ({
+      ...prev,
+      successHits: prev.successHits + 1,
+      ...headerQuota
+    }));
     console.log('RapidAPI Response:', response.data);
     return normalizePNRResponse(response.data, pnrNumber);
   } catch (error) {
+    const isRateLimit = error.response?.status === 429;
+    const headerQuota = parseRateLimitHeaders(error.response?.headers);
+    writeStoredStats((prev) => ({
+      ...prev,
+      failedHits: prev.failedHits + 1,
+      rateLimitHits: prev.rateLimitHits + (isRateLimit ? 1 : 0),
+      ...headerQuota
+    }));
     console.error('RapidAPI Fetch Error:', error);
     throw error;
+  } finally {
+    if (!isBatch) {
+      inFlightRequests = Math.max(0, inFlightRequests - 1);
+      notifyApiStatsListeners();
+    }
   }
 };
 

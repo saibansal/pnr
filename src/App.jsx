@@ -5,11 +5,22 @@ import {
   AlertTriangle, 
   CheckCircle2, 
   Info,
-  Clipboard
+  Clipboard,
+  Activity,
+  Clock,
+  RotateCcw,
+  RefreshCw
 } from 'lucide-react';
 
 import { getSupabaseClient, hasAnySupabaseConfig } from './supabaseClient';
-import { fetchPNRStatus } from './rapidapi';
+import {
+  fetchPNRStatus,
+  getApiUsageStats,
+  subscribeApiStats,
+  setBatchPendingRequests,
+  decrementBatchPendingRequests,
+  resetApiUsageStats
+} from './rapidapi';
 
 // Subcomponents
 import Navbar from './components/Navbar';
@@ -35,6 +46,11 @@ export default function App() {
 
   // DB client configuration check
   const [isDbConnected, setIsDbConnected] = useState(hasAnySupabaseConfig());
+  const [apiStats, setApiStats] = useState(() => getApiUsageStats());
+
+  useEffect(() => {
+    return subscribeApiStats(setApiStats);
+  }, []);
 
   // Toast notifier helper
   const addToast = (message, type = 'info') => {
@@ -224,73 +240,86 @@ export default function App() {
     let importedCount = 0;
     let failedCount = 0;
 
-    for (let i = 0; i < pnrTasks.length; i++) {
-      const task = pnrTasks[i];
+    const validPendingCount = pnrTasks.filter((task) => {
       const cleanNum = task.pnr_no.replace(/\D/g, '').trim();
+      return cleanNum.length === 10 && !pnrList.some((r) => r.pnr_no === cleanNum);
+    }).length;
 
-      if (cleanNum.length !== 10) {
-        failedCount++;
-        continue;
-      }
+    setBatchPendingRequests(validPendingCount);
 
-      // Check duplicate
-      if (pnrList.some(r => r.pnr_no === cleanNum)) {
-        continue;
-      }
+    try {
+      for (let i = 0; i < pnrTasks.length; i++) {
+        const task = pnrTasks[i];
+        const cleanNum = task.pnr_no.replace(/\D/g, '').trim();
 
-      if (onProgress) {
-        onProgress(i + 1, pnrTasks.length, cleanNum);
-      }
+        if (cleanNum.length !== 10) {
+          failedCount++;
+          continue;
+        }
 
-      let recordToInsert;
-      try {
-        const normalizedData = await fetchPNRStatus(cleanNum, false);
-        recordToInsert = {
-          ...normalizedData,
-          state: task.state || '',
-          district: task.district || '',
-          city: task.city || ''
-        };
-      } catch (err) {
-        console.error(`Bulk import query failed for ${cleanNum}:`, err);
-        // Fallback to placeholder record so it's not lost
-        recordToInsert = {
-          pnr_no: cleanNum,
-          train_no: 'N/A',
-          train_name: 'Unchecked PNR',
-          date_of_journey: 'N/A',
-          from_station: 'N/A',
-          to_station: 'N/A',
-          class_code: 'N/A',
-          passengers: [],
-          last_status: 'Unchecked',
-          raw_response: { error: err.message || 'API Limit / Connection Error' },
-          state: task.state || '',
-          district: task.district || '',
-          city: task.city || ''
-        };
-      }
+        // Check duplicate
+        if (pnrList.some(r => r.pnr_no === cleanNum)) {
+          continue;
+        }
 
-      try {
-        const inserted = await db.insert(recordToInsert);
-        setPnrList(prev => [inserted, ...prev]);
-        importedCount++;
-      } catch (dbErr) {
-        console.error(`Database insertion failed for PNR ${cleanNum}:`, dbErr);
-        failedCount++;
+        if (onProgress) {
+          onProgress(i + 1, pnrTasks.length, cleanNum);
+        }
+
+        let recordToInsert;
+        try {
+          const normalizedData = await fetchPNRStatus(cleanNum, false, { isBatch: true });
+          recordToInsert = {
+            ...normalizedData,
+            state: task.state || '',
+            district: task.district || '',
+            city: task.city || ''
+          };
+        } catch (err) {
+          console.error(`Bulk import query failed for ${cleanNum}:`, err);
+          // Fallback to placeholder record so it's not lost
+          recordToInsert = {
+            pnr_no: cleanNum,
+            train_no: 'N/A',
+            train_name: 'Unchecked PNR',
+            date_of_journey: 'N/A',
+            from_station: 'N/A',
+            to_station: 'N/A',
+            class_code: 'N/A',
+            passengers: [],
+            last_status: 'Unchecked',
+            raw_response: { error: err.message || 'API Limit / Connection Error' },
+            state: task.state || '',
+            district: task.district || '',
+            city: task.city || ''
+          };
+        } finally {
+          decrementBatchPendingRequests();
+        }
+
+        try {
+          const inserted = await db.insert(recordToInsert);
+          setPnrList(prev => [inserted, ...prev]);
+          importedCount++;
+        } catch (dbErr) {
+          console.error(`Database insertion failed for PNR ${cleanNum}:`, dbErr);
+          failedCount++;
+        }
       }
+    } finally {
+      setBatchPendingRequests(0);
     }
 
     return { importedCount, failedCount };
   };
 
   // Single record manual refresh action
-  const handleRefreshPnr = async (pnrNo) => {
+  const handleRefreshPnr = async (pnrNo, options = {}) => {
     setRefreshingPnr(pnrNo);
     addToast(`Refreshing status for PNR ${pnrNo}...`, 'info');
 
     try {
-      const refreshedData = await fetchPNRStatus(pnrNo, false);
+      const refreshedData = await fetchPNRStatus(pnrNo, false, options);
 
       // Preserve existing passenger details
       const existingRecord = pnrList.find(r => r.pnr_no === pnrNo);
@@ -338,12 +367,21 @@ export default function App() {
   const handleRefreshAll = async () => {
     if (pnrList.length === 0) return;
     addToast('Refreshing all saved PNR statuses...', 'info');
-    
-    // Refresh sequentially to stay friendly to API limits
-    for (const record of pnrList) {
-      await handleRefreshPnr(record.pnr_no);
+    setBatchPendingRequests(pnrList.length);
+
+    try {
+      // Refresh sequentially to stay friendly to API limits
+      for (const record of pnrList) {
+        try {
+          await handleRefreshPnr(record.pnr_no, { isBatch: true });
+        } finally {
+          decrementBatchPendingRequests();
+        }
+      }
+      addToast('All PNR records refreshed.', 'success');
+    } finally {
+      setBatchPendingRequests(0);
     }
-    addToast('All PNR records refreshed.', 'success');
   };
 
   // Deletion action
@@ -417,6 +455,86 @@ export default function App() {
           onImportClick={() => setShowImportModal(true)}
         />
 
+        {/* RapidAPI Request & Basic Plan Tracker Bar */}
+        <div className="api-stats-bar">
+          <div className="api-stat-pill glass" title="Total requests sent to RapidAPI">
+            <Activity size={14} className="text-primary" />
+            <span className="api-stat-label">Total API Hits:</span>
+            <strong className="api-stat-value">{apiStats.totalHits}</strong>
+            <button
+              type="button"
+              className="api-stat-reset-btn"
+              onClick={() => {
+                resetApiUsageStats();
+                addToast('API hit counter reset to 0.', 'info');
+              }}
+              title="Reset API hit counter"
+            >
+              <RotateCcw size={12} />
+            </button>
+          </div>
+
+          <div
+            className={`api-stat-pill glass ${apiStats.pendingRequests > 0 ? 'api-stat-pending-active' : ''}`}
+            title="API requests currently in progress or queued"
+          >
+            {apiStats.pendingRequests > 0 ? (
+              <RefreshCw size={14} className="spin text-rac" />
+            ) : (
+              <Clock size={14} className="text-secondary" />
+            )}
+            <span className="api-stat-label">Pending Requests:</span>
+            <strong className="api-stat-value">{apiStats.pendingRequests}</strong>
+          </div>
+
+          {apiStats.effectiveLimit !== null ? (
+            <div
+              className={`api-stat-pill glass ${
+                apiStats.effectiveRemaining === 0
+                  ? 'api-stat-danger'
+                  : apiStats.effectiveRemaining <= Math.ceil(apiStats.effectiveLimit * 0.2)
+                    ? 'api-stat-warning'
+                    : ''
+              }`}
+              title={
+                apiStats.quotaRemaining !== null
+                  ? 'Remaining RapidAPI quota reported by API headers'
+                  : 'Estimated remaining quota based on your Basic plan limit'
+              }
+            >
+              <span className="api-stat-label">Plan Quota Left:</span>
+              <strong className="api-stat-value">
+                {apiStats.effectiveRemaining} / {apiStats.effectiveLimit}
+              </strong>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="api-stat-pill glass api-stat-link"
+              onClick={() => setCurrentView('settings')}
+              title="Set your RapidAPI Basic plan monthly/daily limit in API Settings"
+            >
+              <span className="api-stat-label">Basic Plan Limit:</span>
+              <strong className="api-stat-value">Set Limit</strong>
+            </button>
+          )}
+
+          {pnrList.some((r) => r.last_status === 'Unchecked') && (
+            <button
+              type="button"
+              className="api-stat-pill glass api-stat-warning"
+              onClick={() => setCurrentView('list')}
+              title="PNRs saved without status (waiting for API refresh)"
+            >
+              <AlertTriangle size={14} />
+              <span className="api-stat-label">Unchecked PNRs:</span>
+              <strong className="api-stat-value">
+                {pnrList.filter((r) => r.last_status === 'Unchecked').length}
+              </strong>
+            </button>
+          )}
+        </div>
+
         {/* Main Content Router */}
         <div className="view-content-wrapper">
           {currentView === 'add' ? (
@@ -427,7 +545,14 @@ export default function App() {
               loading={loading}
             />
           ) : currentView === 'settings' ? (
-            <SettingsView addToast={addToast} />
+            <SettingsView 
+              addToast={addToast} 
+              apiStats={apiStats} 
+              onResetStats={() => {
+                resetApiUsageStats();
+                addToast('API hit counter reset to 0.', 'info');
+              }}
+            />
           ) : (
             <PnrListView 
               pnrList={pnrList}

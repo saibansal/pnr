@@ -5,10 +5,6 @@ import {
   Calendar, 
   Eye, 
   Trash2, 
-  Clipboard, 
-  Info,
-  AlertTriangle,
-  CheckCircle2,
   MapPin,
   Edit2,
   X,
@@ -21,205 +17,18 @@ import {
   Check
 } from 'lucide-react';
 import { locationData } from '../utils/locationData';
-
-// Utility helper to format Current Status with parentheses for queue numbers (e.g. "RLWL (15)")
-const cleanCurrentStatus = (statusStr) => {
-  if (!statusStr) return '-';
-  let clean = String(statusStr).trim();
-  if (clean.includes('(') && clean.includes(')')) {
-    return clean;
-  }
-  let formatted = clean
-    .replace(/(?:\/|\s+|-)?(\d+)/g, ' ($1)')
-    .replace(/\s+/g, ' ')
-    .trim();
-  formatted = formatted.replace(/W\s*\/\s*L/gi, 'W/L');
-  return formatted;
-};
-
-// Utility helper to ensure parentheses are present for Booking Status (e.g. "RLWL (10)" or "W/L (18),RLGN")
-const cleanBookingStatus = (statusStr) => {
-  if (!statusStr) return '-';
-  let clean = String(statusStr).trim();
-  if (clean.includes('(') && clean.includes(')')) {
-    return clean;
-  }
-  let formatted = clean
-    .replace(/(?:\/|\s+|-)?(\d+)/g, ' ($1)')
-    .replace(/\s+/g, ' ')
-    .trim();
-  formatted = formatted.replace(/W\s*\/\s*L/gi, 'W/L');
-  return formatted;
-};
-
-// Utility to parse the integer queue position from a waitlist string
-const getWaitlistNumber = (statusStr) => {
-  if (!statusStr) return 0;
-  const match = statusStr.match(/\d+/);
-  return match ? parseInt(match[0], 10) : 0;
-};
-
-// Dynamic calculator to mock confirmation chances matching the user's screenshot exactly
-const calculateChance = (statusStr) => {
-  const upper = String(statusStr).toUpperCase();
-  if (upper.includes('CNF') || upper === 'CONFIRMED' || upper.includes('RAC')) {
-    return null; // CNF and RAC don't show chances
-  }
-  
-  const wlNo = getWaitlistNumber(statusStr);
-  if (wlNo === 0) return null;
-  
-  // Custom curve fitting user's screenshot details
-  let chance = 82 - (wlNo * 1.45);
-  if (wlNo === 19) chance = 56;
-  if (wlNo === 20) chance = 55;
-  
-  return `${Math.max(10, Math.min(99, Math.round(chance)))}% Chance`;
-};
-
-// Returns relative text for checked timestamp e.g. "just now", "5m ago"
-const formatTimeRelative = (isoString) => {
-  if (!isoString) return 'just now';
-  const diff = Date.now() - new Date(isoString).getTime();
-  if (diff < 60000) return 'just now';
-  const mins = Math.floor(diff / 60000);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return new Date(isoString).toLocaleDateString([], { month: 'short', day: 'numeric' });
-};
-
-// Format timestamp helper
-const formatTime = (isoString) => {
-  if (!isoString) return 'Never';
-  const date = new Date(isoString);
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' ' + date.toLocaleDateString([], { month: 'short', day: 'numeric' });
-};
-
-const MONTH_MAP = {
-  jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
-  jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11
-};
-
-// Parse travel date strings (DD-MM-YYYY, YYYY-MM-DD, DD MMM YYYY, etc.) into UTC-local midnight timestamp
-const parseJourneyDate = (dateStr) => {
-  if (!dateStr) return null;
-  const clean = String(dateStr).trim();
-  if (!clean || /^(n\/a|unknown|unchecked|-)$/i.test(clean)) return null;
-
-  // Match DD-MM-YYYY, DD/MM/YYYY, or DD.MM.YYYY
-  const dmyMatch = clean.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
-  if (dmyMatch) {
-    let day = parseInt(dmyMatch[1], 10);
-    let month = parseInt(dmyMatch[2], 10);
-    const year = parseInt(dmyMatch[3], 10);
-    if (month > 12 && day <= 12) {
-      [day, month] = [month, day];
-    }
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return new Date(year, month - 1, day).getTime();
-    }
-  }
-
-  // Match YYYY-MM-DD, YYYY/MM/DD, or YYYY.MM.DD
-  const ymdMatch = clean.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
-  if (ymdMatch) {
-    const year = parseInt(ymdMatch[1], 10);
-    const month = parseInt(ymdMatch[2], 10);
-    const day = parseInt(ymdMatch[3], 10);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return new Date(year, month - 1, day).getTime();
-    }
-  }
-
-  // Match formats with month names like "25 Dec 2026", "25-Dec-2026", "Fri, 25 Dec 2026"
-  const textMatch = clean.match(/(\d{1,2})[\s-]+([A-Za-z]{3,9})[\s,-]+(\d{2,4})/);
-  if (textMatch) {
-    const day = parseInt(textMatch[1], 10);
-    const monthIdx = MONTH_MAP[textMatch[2].slice(0, 3).toLowerCase()];
-    let year = parseInt(textMatch[3], 10);
-    if (year < 100) year += 2000;
-    if (monthIdx !== undefined && day >= 1 && day <= 31) {
-      return new Date(year, monthIdx, day).getTime();
-    }
-  }
-
-  const parsed = Date.parse(clean);
-  return Number.isNaN(parsed) ? null : parsed;
-};
-
-// Sort PNR records by travel date or creation timestamp
-const comparePnrRecords = (a, b, sortBy) => {
-  if (sortBy === 'added_desc') {
-    const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
-    const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
-    return timeB - timeA;
-  }
-
-  const dateA = parseJourneyDate(a.date_of_journey);
-  const dateB = parseJourneyDate(b.date_of_journey);
-
-  // Keep records without a valid travel date at the bottom
-  if (dateA === null && dateB === null) return 0;
-  if (dateA === null) return 1;
-  if (dateB === null) return -1;
-
-  if (dateA !== dateB) {
-    return sortBy === 'date_desc' ? dateB - dateA : dateA - dateB;
-  }
-
-  const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
-  const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
-  return timeB - timeA;
-};
-
-const SORT_OPTIONS = [
-  { value: 'date_asc', label: 'Travel Date: Earliest First', shortLabel: 'Travel Date ↑' },
-  { value: 'date_desc', label: 'Travel Date: Latest First', shortLabel: 'Travel Date ↓' },
-  { value: 'added_desc', label: 'Recently Added', shortLabel: 'Recently Added' }
-];
-
-// Map overall PNR status to badge modifier class
-const getStatusBadgeClass = (status) => {
-  if (status === 'Confirmed') return 'cnf';
-  if (status === 'Waitlisted') return 'wl';
-  if (status === 'RAC') return 'rac';
-  return 'unknown';
-};
-
-const STATUS_NUMBER_MATCHERS = {
-  Waitlisted: /W\s*\/?\s*L|WAIT/i,
-  RAC: /RAC/i
-};
-
-// Format overall status badge label with current WL or RAC number(s)
-const getStatusBadgeLabel = (record) => {
-  const status = record?.last_status || 'Unknown';
-  const pattern = STATUS_NUMBER_MATCHERS[status];
-  if (!pattern) return status;
-
-  const passengers = Array.isArray(record?.passengers) ? record.passengers : [];
-  const nums = passengers
-    .filter((p) => pattern.test(String(p.current_status || '')))
-    .map((p) => getWaitlistNumber(p.current_status))
-    .filter((n) => n > 0);
-
-  if (nums.length === 0) return status;
-
-  const min = Math.min(...nums);
-  const max = Math.max(...nums);
-  return min === max ? `${status} (${min})` : `${status} (${min}-${max})`;
-};
-
-// Normalize passenger display fields for both list and grid views
-const formatPassengerData = (p) => {
-  const currentClean = cleanCurrentStatus(p.current_status);
-  const bookingClean = cleanBookingStatus(p.booking_status);
-  const chance = calculateChance(currentClean);
-  const hasCoach = p.coach && p.coach !== 'WL' && p.coach !== 'N/A' && p.coach !== '0';
-  const isConfirmed = currentClean.toUpperCase().includes('CNF');
-  return { currentClean, bookingClean, chance, hasCoach, isConfirmed };
-};
+import {
+  SORT_OPTIONS,
+  comparePnrRecords,
+  formatPassengerData,
+  formatTime,
+  formatTimeRelative,
+  getStatusBadgeClass,
+  getStatusBadgeLabel,
+  matchesPnrFilters
+} from '../utils/pnrHelpers';
+import SearchableLocationDropdown from './SearchableLocationDropdown';
+import PassengerTableRow from './PassengerTableRow';
 
 export default function PnrListView({ 
   pnrList, 
@@ -391,32 +200,16 @@ export default function PnrListView({
     selectedCities.length > 0;
 
   // Filter lists based on Search bar, dynamic status checkboxes, and cascading locations, then sort
+  const filterCriteria = {
+    query: searchQuery.toLowerCase().trim(),
+    selectedStatuses,
+    selectedStates,
+    selectedDistricts,
+    selectedCities
+  };
+
   const filteredList = pnrList
-    .filter(record => {
-      const q = searchQuery.toLowerCase().trim();
-      const matchesSearch = 
-        record.pnr_no.includes(q) ||
-        record.train_no.toLowerCase().includes(q) ||
-        record.train_name.toLowerCase().includes(q) ||
-        record.from_station.toLowerCase().includes(q) ||
-        record.to_station.toLowerCase().includes(q);
-        
-      if (!matchesSearch) return false;
-      
-      // Status filters (multi-select checking)
-      if (selectedStatuses.length < 3) {
-        if (!selectedStatuses.includes(record.last_status)) {
-          return false;
-        }
-      }
-
-      // Cascading location filters (multi-select checking)
-      if (selectedStates.length > 0 && !selectedStates.includes(record.state)) return false;
-      if (selectedDistricts.length > 0 && !selectedDistricts.includes(record.district)) return false;
-      if (selectedCities.length > 0 && !selectedCities.includes(record.city)) return false;
-
-      return true;
-    })
+    .filter((record) => matchesPnrFilters(record, filterCriteria))
     .sort((a, b) => comparePnrRecords(a, b, sortBy));
 
   const currentSortOption = SORT_OPTIONS.find(opt => opt.value === sortBy) || SORT_OPTIONS[0];
@@ -448,94 +241,6 @@ export default function PnrListView({
   const getCitiesButtonText = () => {
     if (selectedCities.length === 0) return 'All Cities';
     return selectedCities.length === 1 ? selectedCities[0] : `${selectedCities.length} Cities`;
-  };
-
-  // Shared searchable multi-select location dropdown renderer
-  const renderSearchableLocationDropdown = ({
-    isOpen,
-    onToggle,
-    buttonText,
-    hasSelection,
-    disabled,
-    options,
-    selectedValues,
-    onToggleOption,
-    searchValue,
-    onSearchChange,
-    placeholder
-  }) => {
-    const query = searchValue.trim().toLowerCase();
-    const visibleOptions = query
-      ? options.filter((opt) => opt.toLowerCase().includes(query))
-      : options;
-
-    const handleSearchKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        closeAllDropdowns();
-      } else if (e.key === 'Enter' && visibleOptions.length > 0) {
-        e.preventDefault();
-        const exactMatch = visibleOptions.find((opt) => opt.toLowerCase() === query);
-        onToggleOption(exactMatch || visibleOptions[0]);
-      }
-    };
-
-    return (
-      <div className="custom-dropdown-container">
-        <button
-          type="button"
-          className={`btn filter-select dropdown-trigger ${hasSelection ? 'btn-active-filter' : ''}`}
-          onClick={onToggle}
-          disabled={disabled}
-        >
-          <span>{buttonText}</span>
-          <ChevronDown size={14} style={{ marginLeft: '4px' }} />
-        </button>
-
-        {isOpen && (
-          <div className="dropdown-menu glass dropdown-menu-searchable">
-            <div className="dropdown-search-box">
-              <Search size={13} className="dropdown-search-icon" />
-              <input
-                type="text"
-                className="dropdown-search-input"
-                placeholder={placeholder}
-                value={searchValue}
-                onChange={(e) => onSearchChange(e.target.value)}
-                onKeyDown={handleSearchKeyDown}
-                autoFocus
-              />
-              {searchValue && (
-                <button
-                  type="button"
-                  className="dropdown-search-clear"
-                  onClick={() => onSearchChange('')}
-                  title="Clear search"
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-
-            <div className="dropdown-options-scroll">
-              {visibleOptions.length > 0 ? (
-                visibleOptions.map((option) => (
-                  <label key={option} className="dropdown-item">
-                    <input
-                      type="checkbox"
-                      checked={selectedValues.includes(option)}
-                      onChange={() => onToggleOption(option)}
-                    />
-                    <span>{option}</span>
-                  </label>
-                ))
-              ) : (
-                <div className="dropdown-empty-state">No matches found</div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-    );
   };
 
   // Shared card action buttons for both list and grid views
@@ -712,59 +417,62 @@ export default function PnrListView({
 
         {/* Multi-Select Cascading Location Filters */}
         <div className="location-filters-wrapper">
-          {renderSearchableLocationDropdown({
-            isOpen: stateDropdownOpen,
-            onToggle: () => {
+          <SearchableLocationDropdown
+            isOpen={stateDropdownOpen}
+            onToggle={() => {
               const next = !stateDropdownOpen;
               closeAllDropdowns();
               setStateDropdownOpen(next);
-            },
-            buttonText: getStatesButtonText(),
-            hasSelection: selectedStates.length > 0,
-            disabled: false,
-            options: filterStates,
-            selectedValues: selectedStates,
-            onToggleOption: toggleStateSelection,
-            searchValue: stateSearch,
-            onSearchChange: setStateSearch,
-            placeholder: 'Type state...'
-          })}
+            }}
+            onClose={closeAllDropdowns}
+            buttonText={getStatesButtonText()}
+            hasSelection={selectedStates.length > 0}
+            disabled={false}
+            options={filterStates}
+            selectedValues={selectedStates}
+            onToggleOption={toggleStateSelection}
+            searchValue={stateSearch}
+            onSearchChange={setStateSearch}
+            placeholder="Type state..."
+          />
 
-          {renderSearchableLocationDropdown({
-            isOpen: districtDropdownOpen,
-            onToggle: () => {
+          <SearchableLocationDropdown
+            isOpen={districtDropdownOpen}
+            onToggle={() => {
               const next = !districtDropdownOpen;
               closeAllDropdowns();
               setDistrictDropdownOpen(next);
-            },
-            buttonText: getDistrictsButtonText(),
-            hasSelection: selectedDistricts.length > 0,
-            disabled: selectedStates.length === 0,
-            options: filterDistricts,
-            selectedValues: selectedDistricts,
-            onToggleOption: toggleDistrictSelection,
-            searchValue: districtSearch,
-            onSearchChange: setDistrictSearch,
-            placeholder: 'Type district...'
-          })}
+            }}
+            onClose={closeAllDropdowns}
+            buttonText={getDistrictsButtonText()}
+            hasSelection={selectedDistricts.length > 0}
+            disabled={selectedStates.length === 0}
+            options={filterDistricts}
+            selectedValues={selectedDistricts}
+            onToggleOption={toggleDistrictSelection}
+            searchValue={districtSearch}
+            onSearchChange={setDistrictSearch}
+            placeholder="Type district..."
+          />
 
-          {renderSearchableLocationDropdown({
-            isOpen: cityDropdownOpen,
-            onToggle: () => {
+          <SearchableLocationDropdown
+            isOpen={cityDropdownOpen}
+            onToggle={() => {
               const next = !cityDropdownOpen;
               closeAllDropdowns();
               setCityDropdownOpen(next);
-            },
-            buttonText: getCitiesButtonText(),
-            hasSelection: selectedCities.length > 0,
-            disabled: selectedDistricts.length === 0,
-            options: filterCities,
-            selectedValues: selectedCities,
-            onToggleOption: toggleCitySelection,
-            searchValue: citySearch,
-            onSearchChange: setCitySearch,
-            placeholder: 'Type city...'
-          })}
+            }}
+            onClose={closeAllDropdowns}
+            buttonText={getCitiesButtonText()}
+            hasSelection={selectedCities.length > 0}
+            disabled={selectedDistricts.length === 0}
+            options={filterCities}
+            selectedValues={selectedCities}
+            onToggleOption={toggleCitySelection}
+            searchValue={citySearch}
+            onSearchChange={setCitySearch}
+            placeholder="Type city..."
+          />
         </div>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -1067,39 +775,9 @@ export default function PnrListView({
                             </tr>
                           </thead>
                           <tbody>
-                            {selectedRecord.passengers.map((p, idx) => {
-                              const { currentClean, bookingClean, chance, hasCoach, isConfirmed } = formatPassengerData(p);
-                              return (
-                                <tr key={idx}>
-                                  <td className="passenger-sno">
-                                    <span className="passenger-badge">P{p.passenger_number}</span>
-                                  </td>
-                                  <td>
-                                    <div className="pnr-list-passenger-name-cell">
-                                      <span className="passenger-name">{p.name || 'Passenger'}</span>
-                                      {(p.age || p.gender) && (
-                                        <span className="passenger-age-gender">
-                                          ({p.age || '-'}{p.gender ? `, ${p.gender}` : ''})
-                                        </span>
-                                      )}
-                                    </div>
-                                  </td>
-                                  <td className="detail-value">{p.sai_connect_id || '-'}</td>
-                                  <td className="passenger-booking">{bookingClean}</td>
-                                  <td>
-                                    <div className="pnr-list-current-cell">
-                                      <span className={`status-text ${isConfirmed ? 'status-cnf' : 'status-wl'}`}>
-                                        {currentClean}
-                                      </span>
-                                      {chance && <span className="chance-badge">{chance}</span>}
-                                    </div>
-                                  </td>
-                                  <td className="passenger-coach">
-                                    {hasCoach ? `${p.coach}/${p.berth}` : '-'}
-                                  </td>
-                                </tr>
-                              );
-                            })}
+                            {selectedRecord.passengers.map((p, idx) => (
+                              <PassengerTableRow key={idx} passenger={p} />
+                            ))}
                           </tbody>
                         </table>
                       </div>
@@ -1193,24 +871,21 @@ export default function PnrListView({
                     
                       <div className="passengers-list-container">
                         {record.passengers && record.passengers.map((p, idx) => {
-                          const { currentClean, bookingClean, chance, hasCoach, isConfirmed } = formatPassengerData(p);
-                          
+                          const { currentClean, bookingClean, chance, isConfirmed, coachBerth, ageGender } = formatPassengerData(p);
+                          const statusClass = isConfirmed ? 'status-cnf' : 'status-wl';
+
                           return (
                             <div key={idx} className="passenger-row-card">
                               <div className="passenger-row-header">
                                 <div className="passenger-row-left">
                                   <span className="passenger-badge">P{p.passenger_number}</span>
                                   <span className="passenger-name">{p.name || 'Passenger'}</span>
-                                  {(p.age || p.gender) && (
-                                    <span className="passenger-age-gender">
-                                      ({p.age || '-'}{p.gender ? `, ${p.gender}` : ''})
-                                    </span>
+                                  {ageGender && (
+                                    <span className="passenger-age-gender">{ageGender}</span>
                                   )}
                                 </div>
                                 <div className="passenger-row-right">
-                                  <span className={`status-text ${isConfirmed ? 'status-cnf' : 'status-wl'}`}>
-                                    {currentClean}
-                                  </span>
+                                  <span className={`status-text ${statusClass}`}>{currentClean}</span>
                                   {chance && <span className="chance-badge">{chance}</span>}
                                 </div>
                               </div>
@@ -1226,7 +901,7 @@ export default function PnrListView({
                                 </div>
                                 <div className="passenger-detail-item">
                                   <span className="detail-label">Coach/Berth</span>
-                                  <span className="detail-value">{hasCoach ? `${p.coach}/${p.berth}` : '-'}</span>
+                                  <span className="detail-value">{coachBerth}</span>
                                 </div>
                               </div>
                             </div>
