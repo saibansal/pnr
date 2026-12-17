@@ -1412,14 +1412,16 @@ input:checked + .slider:before {
     color: #666666;
   }
 
-  /* Flatten the grid so card layouts print sequentially in full width */
-  .pnr-grid {
+  /* Flatten the grid/list so card layouts print sequentially in full width */
+  .pnr-grid,
+  .pnr-list {
     display: flex !important;
     flex-direction: column !important;
     gap: 25px !important;
   }
 
-  .pnr-card {
+  .pnr-card,
+  .pnr-list-card {
     display: block !important;
     background: #ffffff !important;
     border: 1px solid #d1d5db !important;
@@ -1951,6 +1953,198 @@ input:checked + .slider:before {
   font-size: 0.82rem;
   font-weight: 600;
   color: var(--text-secondary);
+}
+
+/* View Mode Toggle (List / Grid) */
+.view-toggle-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 20px;
+  background: rgba(15, 23, 42, 0.04);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.view-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 16px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.view-toggle-btn:hover:not(.active) {
+  color: var(--text-primary);
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.view-toggle-btn.active {
+  background: linear-gradient(135deg, var(--primary) 0%, #4f46e5 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.28);
+}
+
+/* PNR List View Layout */
+.pnr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.pnr-list-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.pnr-list-header {
+  padding: 1.15rem 1.5rem;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  background: rgba(15, 23, 42, 0.015);
+}
+
+.pnr-list-primary {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.pnr-list-id-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pnr-list-train {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pnr-list-train .train-name {
+  margin-top: 0;
+  max-width: 260px;
+}
+
+.pnr-list-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pnr-list-route {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(79, 70, 229, 0.06);
+  border: 1px solid rgba(79, 70, 229, 0.14);
+}
+
+.station-code-inline {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 0.9rem;
+  color: var(--text-primary);
+}
+
+.pnr-list-class {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--secondary);
+}
+
+.pnr-list-actions-col {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.pnr-list-passengers {
+  padding: 1rem 1.5rem 1.15rem;
+}
+
+.pnr-list-passengers .passengers-table-header {
+  margin-bottom: 8px;
+}
+
+.passengers-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.pnr-list-table th:nth-child(1) { width: 64px; }
+.pnr-list-table th:nth-child(2) { width: auto; min-width: 180px; }
+.pnr-list-table th:nth-child(3) { width: 15%; min-width: 120px; }
+.pnr-list-table th:nth-child(4) { width: 18%; min-width: 130px; }
+.pnr-list-table th:nth-child(5) { width: 20%; min-width: 150px; }
+.pnr-list-table th:nth-child(6) { width: 13%; min-width: 110px; text-align: right; }
+
+.pnr-list-table td {
+  padding: 9px 10px 9px 0;
+}
+
+.pnr-list-table td:last-child {
+  padding-right: 4px;
+}
+
+.pnr-list-passenger-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pnr-list-current-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 768px) {
+  .pnr-list-header {
+    padding: 1rem;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .pnr-list-actions-col {
+    width: 100%;
+    margin-left: 0;
+    justify-content: space-between;
+    padding-top: 8px;
+    border-top: 1px dashed rgba(15, 23, 42, 0.08);
+  }
+
+  .pnr-list-passengers {
+    padding: 0.9rem 1rem 1rem;
+  }
+
+  .pnr-list-train .train-name {
+    max-width: 100%;
+    white-space: normal;
+  }
 }
 
 

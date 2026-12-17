@@ -23,6 +23,7 @@ export default function App() {
   const [pnrList, setPnrList] = useState([]);
   const [newPnr, setNewPnr] = useState('');
   const [currentView, setCurrentView] = useState('add'); // 'add' or 'list'
+  const [pnrViewMode, setPnrViewMode] = useState('list'); // 'list' or 'grid' (list enabled by default)
   
   // UI States
   const [loading, setLoading] = useState(false);
@@ -436,6 +437,8 @@ export default function App() {
               handleUpdateLocation={handleUpdateLocation}
               setSelectedRawResponse={setSelectedRawResponse}
               addToast={addToast}
+              viewMode={pnrViewMode}
+              setViewMode={setPnrViewMode}
             />
           )}
         </div>

@@ -13,7 +13,10 @@ import {
   Edit2,
   X,
   ChevronDown,
-  Download
+  Download,
+  List,
+  LayoutGrid,
+  ArrowRight
 } from 'lucide-react';
 import { locationData } from '../utils/locationData';
 
@@ -91,6 +94,24 @@ const formatTime = (isoString) => {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' ' + date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 };
 
+// Map overall PNR status to badge modifier class
+const getStatusBadgeClass = (status) => {
+  if (status === 'Confirmed') return 'cnf';
+  if (status === 'Waitlisted') return 'wl';
+  if (status === 'RAC') return 'rac';
+  return 'unknown';
+};
+
+// Normalize passenger display fields for both list and grid views
+const formatPassengerData = (p) => {
+  const currentClean = cleanCurrentStatus(p.current_status);
+  const bookingClean = cleanBookingStatus(p.booking_status);
+  const chance = calculateChance(currentClean);
+  const hasCoach = p.coach && p.coach !== 'WL' && p.coach !== 'N/A' && p.coach !== '0';
+  const isConfirmed = currentClean.toUpperCase().includes('CNF');
+  return { currentClean, bookingClean, chance, hasCoach, isConfirmed };
+};
+
 export default function PnrListView({ 
   pnrList, 
   refreshingPnr, 
@@ -99,7 +120,9 @@ export default function PnrListView({
   handleDeletePnr, 
   handleUpdateLocation,
   setSelectedRawResponse,
-  addToast 
+  addToast,
+  viewMode = 'list',
+  setViewMode
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   
@@ -296,6 +319,58 @@ export default function PnrListView({
     if (selectedCities.length === 0) return 'All Cities';
     return selectedCities.length === 1 ? selectedCities[0] : `${selectedCities.length} Cities`;
   };
+
+  // Shared card action buttons for both list and grid views
+  const renderCardActions = (record, isRefreshing) => (
+    <div className="card-actions">
+      <button 
+        className="action-icon-btn" 
+        title="View Raw Response"
+        onClick={() => setSelectedRawResponse(record.raw_response)}
+      >
+        <Eye size={16} />
+      </button>
+      
+      <button 
+        className="action-icon-btn" 
+        title="Manual Refresh"
+        onClick={() => handleRefreshPnr(record.pnr_no)}
+        disabled={isRefreshing}
+      >
+        <RefreshCw size={16} className={isRefreshing ? 'spin' : ''} />
+      </button>
+
+      <button 
+        className="action-icon-btn" 
+        title="Edit Location"
+        onClick={() => startEditing(record)}
+      >
+        <Edit2 size={16} />
+      </button>
+
+      <button 
+        className="action-icon-btn delete-btn" 
+        title="Delete PNR"
+        onClick={() => handleDeletePnr(record.pnr_no)}
+      >
+        <Trash2 size={16} />
+      </button>
+    </div>
+  );
+
+  // Shared chart status & relative timestamp block
+  const renderChartStatus = (record) => (
+    <div style={{ textAlign: 'right' }}>
+      <span className="chart-status-badge">
+        {record.raw_response?.chart_prepared || record.chart_prepared
+          ? 'Chart Prepared'
+          : 'Chart not prepared'}
+      </span>
+      <span className="checked-time">
+        (Checked {formatTimeRelative(record.updated_at || record.created_at)})
+      </span>
+    </div>
+  );
 
   // Export filtered PNR list to CSV (Excel readable)
   const handleExportExcel = () => {
@@ -595,14 +670,163 @@ export default function PnrListView({
               Reset Filters
             </button>
           )}
+
+          {/* List / Grid View Switcher (List enabled by default) */}
+          <div className="view-toggle-group" role="group" aria-label="PNR view layout">
+            <button
+              type="button"
+              className={`view-toggle-btn ${viewMode === 'list' ? 'active' : ''}`}
+              onClick={() => setViewMode?.('list')}
+              title="List View"
+              aria-pressed={viewMode === 'list'}
+            >
+              <List size={14} />
+              <span>List</span>
+            </button>
+            <button
+              type="button"
+              className={`view-toggle-btn ${viewMode === 'grid' ? 'active' : ''}`}
+              onClick={() => setViewMode?.('grid')}
+              title="Grid View"
+              aria-pressed={viewMode === 'grid'}
+            >
+              <LayoutGrid size={14} />
+              <span>Grid</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* PNR Grid flat display */}
-      <main className="pnr-grid">
+      {/* PNR List / Grid Display */}
+      <main className={viewMode === 'grid' ? 'pnr-grid' : 'pnr-list'}>
         {filteredList.map((record) => {
           const isRefreshing = refreshingPnr === record.pnr_no;
-          
+          const badgeClass = getStatusBadgeClass(record.last_status);
+          const hasLocation = record.state && record.district && record.city;
+
+          if (viewMode === 'list') {
+            return (
+              <article key={record.pnr_no} className="glass glass-hover pnr-list-card animate-fade-in">
+                <div className="pnr-list-header">
+                  <div className="pnr-list-primary">
+                    <div className="pnr-list-id-group">
+                      <span 
+                        className="pnr-number-title" 
+                        style={{ cursor: 'pointer' }} 
+                        onClick={() => handleCopyText(record.pnr_no)}
+                        title="Click to copy PNR"
+                      >
+                        {record.pnr_no}
+                      </span>
+                      <span className={`badge badge-${badgeClass}`}>
+                        {record.last_status}
+                      </span>
+                    </div>
+
+                    <div className="pnr-list-train">
+                      <span className="train-number">TR #{record.train_no}</span>
+                      <h3 className="train-name">{record.train_name}</h3>
+                    </div>
+                  </div>
+
+                  <div className="pnr-list-meta">
+                    <div className="pnr-list-route">
+                      <span className="station-code-inline">{record.from_station}</span>
+                      <ArrowRight size={14} className="text-primary" />
+                      <span className="station-code-inline">{record.to_station}</span>
+                    </div>
+
+                    <div className="journey-date-badge">
+                      <Calendar size={14} />
+                      <span>{record.date_of_journey}</span>
+                    </div>
+
+                    <span className="pnr-list-class">
+                      Class: {record.class_code}
+                    </span>
+
+                    {hasLocation && (
+                      <div className="card-location-tag" style={{ marginTop: 0 }}>
+                        <MapPin size={13} className="text-secondary" />
+                        <span>{record.city}, {record.district}, {record.state}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="pnr-list-actions-col">
+                    <span className="timestamp">
+                      Updated: {formatTime(record.updated_at || record.created_at)}
+                    </span>
+                    {renderCardActions(record, isRefreshing)}
+                  </div>
+                </div>
+
+                <div className="pnr-list-passengers">
+                  <div className="passengers-table-header">
+                    <h4>Passenger Status</h4>
+                    {renderChartStatus(record)}
+                  </div>
+
+                  {record.passengers && record.passengers.length > 0 ? (
+                    <div className="passengers-table-wrap">
+                      <table className="passengers-table pnr-list-table">
+                        <thead>
+                          <tr>
+                            <th>#</th>
+                            <th>Passenger</th>
+                            <th>Sai Connect ID</th>
+                            <th>Booking Status</th>
+                            <th>Current Status</th>
+                            <th>Coach / Berth</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {record.passengers.map((p, idx) => {
+                            const { currentClean, bookingClean, chance, hasCoach, isConfirmed } = formatPassengerData(p);
+                            return (
+                              <tr key={idx}>
+                                <td className="passenger-sno">
+                                  <span className="passenger-badge">P{p.passenger_number}</span>
+                                </td>
+                                <td>
+                                  <div className="pnr-list-passenger-name-cell">
+                                    <span className="passenger-name">{p.name || 'Passenger'}</span>
+                                    {(p.age || p.gender) && (
+                                      <span className="passenger-age-gender">
+                                        ({p.age || '-'}{p.gender ? `, ${p.gender}` : ''})
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="detail-value">{p.sai_connect_id || '-'}</td>
+                                <td className="passenger-booking">{bookingClean}</td>
+                                <td>
+                                  <div className="pnr-list-current-cell">
+                                    <span className={`status-text ${isConfirmed ? 'status-cnf' : 'status-wl'}`}>
+                                      {currentClean}
+                                    </span>
+                                    {chance && <span className="chance-badge">{chance}</span>}
+                                  </div>
+                                </td>
+                                <td className="passenger-coach">
+                                  {hasCoach ? `${p.coach}/${p.berth}` : '-'}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted" style={{ padding: '4px 0' }}>
+                      No passenger details available.
+                    </p>
+                  )}
+                </div>
+              </article>
+            );
+          }
+
           return (
             <article key={record.pnr_no} className="glass glass-hover pnr-card animate-fade-in">
               
@@ -622,11 +846,7 @@ export default function PnrListView({
                   </span>
                 </div>
                 
-                <span className={`badge badge-${
-                  record.last_status === 'Confirmed' ? 'cnf' : 
-                  record.last_status === 'Waitlisted' ? 'wl' : 
-                  record.last_status === 'RAC' ? 'rac' : 'unknown'
-                }`}>
+                <span className={`badge badge-${badgeClass}`}>
                   {record.last_status}
                 </span>
               </div>
@@ -639,7 +859,7 @@ export default function PnrListView({
                 </div>
 
                 {/* Location Pin Metadata tag */}
-                {record.state && record.district && record.city && (
+                {hasLocation && (
                   <div className="card-location-tag">
                     <MapPin size={13} className="text-secondary" />
                     <span>{record.city}, {record.district}, {record.state}</span>
@@ -674,25 +894,12 @@ export default function PnrListView({
                 <div className="passengers-table-container">
                   <div className="passengers-table-header">
                     <h4>Passenger Status</h4>
-                    <div style={{ textAlign: 'right' }}>
-                      <span className="chart-status-badge">
-                        {record.raw_response?.chart_prepared || record.chart_prepared
-                          ? 'Chart Prepared'
-                          : 'Chart not prepared'}
-                      </span>
-                      <span className="checked-time">
-                        (Checked {formatTimeRelative(record.updated_at || record.created_at)})
-                      </span>
-                    </div>
+                    {renderChartStatus(record)}
                   </div>
                   
                     <div className="passengers-list-container">
                       {record.passengers && record.passengers.map((p, idx) => {
-                        const currentClean = cleanCurrentStatus(p.current_status);
-                        const bookingClean = cleanBookingStatus(p.booking_status);
-                        
-                        const chance = calculateChance(currentClean);
-                        const hasCoach = p.coach && p.coach !== 'WL' && p.coach !== 'N/A' && p.coach !== '0';
+                        const { currentClean, bookingClean, chance, hasCoach, isConfirmed } = formatPassengerData(p);
                         
                         return (
                           <div key={idx} className="passenger-row-card">
@@ -707,11 +914,7 @@ export default function PnrListView({
                                 )}
                               </div>
                               <div className="passenger-row-right">
-                                <span className={`status-text ${
-                                  currentClean.toUpperCase().includes('CNF') 
-                                    ? 'status-cnf' 
-                                    : 'status-wl'
-                                }`}>
+                                <span className={`status-text ${isConfirmed ? 'status-cnf' : 'status-wl'}`}>
                                   {currentClean}
                                 </span>
                                 {chance && <span className="chance-badge">{chance}</span>}
@@ -745,40 +948,7 @@ export default function PnrListView({
                   Updated: {formatTime(record.updated_at || record.created_at)}
                 </span>
                 
-                <div className="card-actions">
-                  <button 
-                    className="action-icon-btn" 
-                    title="View Raw Response"
-                    onClick={() => setSelectedRawResponse(record.raw_response)}
-                  >
-                    <Eye size={16} />
-                  </button>
-                  
-                  <button 
-                    className="action-icon-btn" 
-                    title="Manual Refresh"
-                    onClick={() => handleRefreshPnr(record.pnr_no)}
-                    disabled={isRefreshing}
-                  >
-                    <RefreshCw size={16} className={isRefreshing ? 'spin' : ''} />
-                  </button>
-
-                  <button 
-                    className="action-icon-btn" 
-                    title="Edit Location"
-                    onClick={() => startEditing(record)}
-                  >
-                    <Edit2 size={16} />
-                  </button>
-
-                  <button 
-                    className="action-icon-btn delete-btn" 
-                    title="Delete PNR"
-                    onClick={() => handleDeletePnr(record.pnr_no)}
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </div>
+                {renderCardActions(record, isRefreshing)}
               </div>
 
             </article>
