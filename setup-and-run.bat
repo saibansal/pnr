@@ -72,12 +72,13 @@ if "%FORCE_INSTALL%"=="1" (
     echo [OK] node_modules already present ^(pass --install to reinstall^).
 )
 
-:: 4. Start the Vite development server
+:: 4. Start the Vite development server (Vite opens the browser automatically once running)
 echo.
 echo [START] Launching RailStatus on http://localhost:3000 ...
+echo         Your browser will open automatically once the server is ready.
 echo         Press Ctrl+C to stop the server.
 echo.
-call npm run dev -- --open
+call npm run dev
 
 if errorlevel 1 (
     echo.

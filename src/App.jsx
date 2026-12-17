@@ -24,6 +24,7 @@ export default function App() {
   const [newPnr, setNewPnr] = useState('');
   const [currentView, setCurrentView] = useState('add'); // 'add' or 'list'
   const [pnrViewMode, setPnrViewMode] = useState('list'); // 'list' or 'grid' (list enabled by default)
+  const [pnrSortBy, setPnrSortBy] = useState('date_asc'); // 'date_asc' | 'date_desc' | 'added_desc'
   
   // UI States
   const [loading, setLoading] = useState(false);
@@ -439,6 +440,8 @@ export default function App() {
               addToast={addToast}
               viewMode={pnrViewMode}
               setViewMode={setPnrViewMode}
+              sortBy={pnrSortBy}
+              setSortBy={setPnrSortBy}
             />
           )}
         </div>
